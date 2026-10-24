@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fly Producer</title>
+<style>
+  :root { --bg: #07060b; --fg: #f1ecff; --dim: #8a83a3; --ear: #3ef2ff; --out: #ffae2b; --mid: #c45bff; --hit: #ff3b6b; --eye: #fff36b; --optic: #4d8bff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 ui-monospace, Menlo, monospace; }
+  main { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 2px; letter-spacing: .04em; }
+  .sub { color: var(--dim); margin-bottom: 14px; }
+  .stage { position: relative; background: radial-gradient(ellipse at center, #15112a 0%, var(--bg) 70%); border-radius: 14px; overflow: hidden; }
+  canvas { display: block; width: 100%; height: auto; }
+  .hud { position: absolute; left: 14px; top: 12px; right: 14px; display: flex; justify-content: space-between; pointer-events: none; }
+  .sec { font-size: 22px; font-weight: 700; text-transform: uppercase; letter-spacing: .15em; }
+  .chord { color: var(--dim); }
+  .pads { display: flex; gap: 8px; margin: 14px 0; flex-wrap: wrap; }
+  .pad { flex: 1; min-width: 70px; text-align: center; padding: 10px 0; border-radius: 10px; background: #16132a; color: var(--dim); transition: background .05s; }
+  .pad.on { background: var(--hit); color: #fff; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  button { background: var(--fg); color: var(--bg); border: 0; border-radius: 999px; padding: 10px 22px; font: inherit; font-weight: 700; cursor: pointer; }
+  input[type=range] { flex: 1; min-width: 160px; accent-color: var(--hit); }
+  .legend span { margin-right: 14px; } .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+  .note { color: var(--dim); margin-top: 18px; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">FLY PRODUCER</h1>
+  <div class="sub" id="meta"></div>
+  <div class="stage">
+    <canvas id="c" width="1200" height="640"></canvas>
+    <div class="hud"><div class="sec" id="sec">ready</div><div class="chord" id="chord"></div></div>
+  </div>
+  <div class="pads"><div class="pad" id="pk">KICK</div><div class="pad" id="pc">CLAP</div><div class="pad" id="ph">HAT</div><div class="pad" id="pb">BASS</div></div>
+  <div class="row">
+    <button id="play">▶ PLAY</button>
+    <input id="seek" type="range" min="0" max="1000" value="0">
+    <span id="time">0:00</span>
+  </div>
+  <div class="row legend" style="margin-top:12px">
+    <span><i style="background:var(--ear)"></i>ears (Johnston's organ)</span>
+    <span><i style="background:var(--mid)"></i>central brain</span>
+    <span><i style="background:var(--out)"></i>descending (brain → body)</span>
+    <span><i style="background:var(--eye)"></i>eyes (photoreceptors)</span>
+    <span><i style="background:var(--optic)"></i>optic lobe</span>
+  </div>
+  <div class="note">Real FlyWire wiring (v783). Every dot is a real neuron at its real position, front view. Brightness = firing rate while the fly produced this track.</div>
+  <audio id="a" src="__AUDIO__" preload="auto"></audio>
+</main>
+<script>
+const D = __DATA__;
+const cv = document.getElementById('c'), cx = cv.getContext('2d');
+const audio = document.getElementById('a');
+const raw = atob(D.frames), frames = new Uint8Array(raw.length);
+for (let i = 0; i < raw.length; i++) frames[i] = raw.charCodeAt(i);
+const steps = frames.length / D.n, stepDur = 60 / D.bpm / 4;
+document.getElementById('title').textContent = D.name.replace(/_/g, ' ').toUpperCase();
+document.getElementById('meta').textContent = `${D.bpm} BPM · ${D.key} · learned from ${D.songs.length} tracks`;
+const col = [[62, 242, 255], [255, 174, 43], [196, 91, 255], [255, 243, 107], [77, 139, 255]];
+const W = cv.width, H = cv.height, pad = 40;
+let maxX = 0, maxY = 0;
+for (let i = 0; i < D.bg.length; i += 2) { maxX = Math.max(maxX, D.bg[i]); maxY = Math.max(maxY, D.bg[i + 1]); }
+const s = Math.min((W - 2 * pad) / maxX, (H - 2 * pad) / maxY), ox = (W - maxX * s) / 2, oy = (H - maxY * s) / 2;
+const P = (x, y) => [ox + x * s, oy + y * s];
+const bgLayer = document.createElement('canvas'); bgLayer.width = W; bgLayer.height = H;
+const bc = bgLayer.getContext('2d'); bc.fillStyle = 'rgba(150,140,200,0.10)';
+for (let i = 0; i < D.bg.length; i += 2) { const [x, y] = P(D.bg[i], D.bg[i + 1]); bc.fillRect(x, y, 1.6, 1.6); }
+const pads = ['pk', 'pc', 'ph', 'pb'].map(id => document.getElementById(id));
+let smooth = new Float32Array(D.n);
+
+function draw(t) {
+  const k = Math.min(steps - 1, Math.max(0, Math.floor(t / stepDur)));
+  cx.fillStyle = 'rgba(7,6,11,0.55)'; cx.fillRect(0, 0, W, H);
+  cx.drawImage(bgLayer, 0, 0);
+  cx.globalCompositeOperation = 'lighter';
+  const base = k * D.n;
+  for (let i = 0; i < D.n; i++) {
+    smooth[i] = Math.max(frames[base + i] / 255, smooth[i] * 0.82);
+    const v = smooth[i]; if (v < 0.04) continue;
+    const [x, y] = P(D.xy[2 * i], D.xy[2 * i + 1]), c = col[D.kind[i]];
+    const r = 1.2 + v * (D.kind[i] === 2 ? 3 : 5);
+    cx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${Math.min(1, v * 0.9)})`;
+    cx.beginPath(); cx.arc(x, y, r, 0, 6.283); cx.fill();
+  }
+  cx.globalCompositeOperation = 'source-over';
+  const e = D.events[k];
+  pads[0].classList.toggle('on', !!e[0]); pads[1].classList.toggle('on', !!e[1]);
+  pads[2].classList.toggle('on', !!e[2]); pads[3].classList.toggle('on', e[3] >= 0);
+  document.getElementById('sec').textContent = e[4];
+  document.getElementById('chord').textContent = 'chord ' + e[5];
+  document.getElementById('seek').value = Math.round(1000 * t / (steps * stepDur));
+  const sec = Math.floor(t); document.getElementById('time').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+function loop() { draw(audio.currentTime); requestAnimationFrame(loop); }
+document.getElementById('play').onclick = e => {
+  if (audio.paused) { audio.play(); e.target.textContent = '❚❚ PAUSE'; } else { audio.pause(); e.target.textContent = '▶ PLAY'; }
+};
+document.getElementById('seek').oninput = e => { audio.currentTime = e.target.value / 1000 * steps * stepDur; };
+cx.fillStyle = '#07060b'; cx.fillRect(0, 0, W, H);
+loop();
+</script>
+</body>
+</html>

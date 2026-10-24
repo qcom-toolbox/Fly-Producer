@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fly Listening Live</title>
+<style>
+  :root { --bg: #07060b; --panel: #110e1f; --fg: #f1ecff; --dim: #8a83a3; --ear: #3ef2ff; --out: #ffae2b; --mid: #c45bff; --hit: #ff3b6b; --ok: #4dff9a; --eye: #fff36b; --optic: #4d8bff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 ui-monospace, Menlo, monospace; }
+  main { max-width: 1200px; margin: 0 auto; padding: 18px 16px 40px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .06em; }
+  .sub { color: var(--dim); }
+  #sound { background: var(--hit); color: #fff; border: 0; border-radius: 999px; padding: 12px 22px; font: inherit; font-weight: 700; cursor: pointer; }
+  #sound.on { background: var(--fg); color: var(--bg); }
+  .grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border-radius: 14px; padding: 12px 14px; }
+  .panel h2 { font-size: 12px; color: var(--dim); font-weight: 400; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .12em; }
+  .stage { position: relative; background: radial-gradient(ellipse at center, #15112a 0%, var(--bg) 70%); border-radius: 14px; overflow: hidden; }
+  canvas { display: block; width: 100%; height: auto; }
+  .hud { position: absolute; left: 14px; top: 10px; right: 14px; display: flex; justify-content: space-between; pointer-events: none; color: var(--dim); }
+  .side { display: flex; flex-direction: column; gap: 14px; }
+  .bar { height: 4px; background: #221c3a; border-radius: 2px; margin-top: 10px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--hit); }
+  .big { font-size: 28px; font-weight: 700; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .stats div { text-align: center; } .stats small { color: var(--dim); display: block; }
+  .legend { color: var(--dim); margin-top: 10px; font-size: 12px; } .legend span { margin-right: 14px; white-space: nowrap; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+  .eyeview { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .eyeview canvas { width: 100%; aspect-ratio: 1; border-radius: 10px; background: #000; image-rendering: pixelated; }
+  #status { color: var(--ok); min-height: 1.4em; }
+  .queue { color: var(--dim); font-size: 12px; } .queue .now { color: var(--fg); } .queue .done { text-decoration: line-through; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>THE FLY IS LISTENING</h1>
+      <div class="sub" id="song">connecting…</div>
+    </div>
+    <button id="sound">🔇 SOUND OFF · CLICK TO HEAR WHAT THE FLY HEARS</button>
+  </header>
+  <div id="status"></div>
+  <div class="grid">
+    <div>
+      <div class="stage">
+        <canvas id="brain" width="1200" height="640"></canvas>
+        <div class="hud"><div id="active"></div><div id="clock"></div></div>
+      </div>
+      <div class="bar"><i id="prog"></i></div>
+      <div class="legend">
+        <span><i style="background:var(--ear)"></i>ears (Johnston's organ)</span>
+        <span><i style="background:var(--mid)"></i>central brain</span>
+        <span><i style="background:var(--out)"></i>descending (brain → body)</span>
+        <span><i style="background:var(--eye)"></i>eyes (photoreceptors)</span>
+        <span><i style="background:var(--optic)"></i>optic lobe</span>
+      </div>
+    </div>
+    <div class="side">
+      <div class="panel eyes"><h2>What the fly sees · it watches this visualiser</h2>
+        <div class="eyeview"><canvas id="sight" width="48" height="48"></canvas><canvas id="sightBig" width="240" height="240"></canvas></div>
+      </div>
+      <div class="panel"><h2>What the ears hear (low → high)</h2><canvas id="ear" width="600" height="110"></canvas></div>
+      <div class="panel"><h2>Guessing the next note</h2><canvas id="lanes" width="600" height="230"></canvas><div class="legend"><span><i style="background:var(--hit)"></i>fly's guess (brighter = surer)</span><span><i style="background:transparent;border:2px solid var(--ok)"></i>what really happened</span></div></div>
+      <div class="panel">
+        <h2>Learning (last 256 notes)</h2>
+        <div class="stats">
+          <div><span class="big" id="sKick">–</span><small>kick</small></div>
+          <div><span class="big" id="sClap">–</span><small>clap</small></div>
+          <div><span class="big" id="sHat">–</span><small>hat</small></div>
+          <div><span class="big" id="sBass">–</span><small>bass note</small></div>
+        </div>
+        <canvas id="curve" width="600" height="150" style="margin-top:10px"></canvas>
+        <div class="legend"><span><i style="background:var(--ok)"></i>bass note right %</span><span><i style="background:var(--hit)"></i>drum sync</span><span><i style="background:#555"></i>chance 8%</span></div>
+      </div>
+      <div class="panel"><h2>Playlist</h2><div class="queue" id="queue"></div></div>
+    </div>
+  </div>
+  <audio id="audio" muted preload="auto"></audio>
+</main>
+<script>
+const NOTES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const audio = document.getElementById('audio'); audio.muted = true;
+const $ = id => document.getElementById(id);
+let B = null, song = null, frames = new Map(), smooth = null, curve = [], songMarks = [], lanes = [], lastK = -1, finished = new Set();
+
+// ---- sound toggle
+$('sound').onclick = () => {
+  audio.muted = !audio.muted;
+  $('sound').classList.toggle('on', !audio.muted);
+  $('sound').textContent = audio.muted ? '🔇 SOUND OFF · CLICK TO HEAR WHAT THE FLY HEARS' : '🔊 SOUND ON · CLICK TO MUTE';
+  if (audio.paused && song) audio.play().catch(() => {});
+};
+
+// ---- brain drawing
+const cv = $('brain'), cx = cv.getContext('2d'), W = cv.width, H = cv.height;
+const col = [[62, 242, 255], [255, 174, 43], [196, 91, 255], [255, 243, 107], [77, 139, 255]];
+let P, bgLayer;
+function setupBrain() {
+  let mx = 0, my = 0;
+  for (let i = 0; i < B.bg.length; i += 2) { mx = Math.max(mx, B.bg[i]); my = Math.max(my, B.bg[i + 1]); }
+  const s = Math.min((W - 80) / mx, (H - 80) / my), ox = (W - mx * s) / 2, oy = (H - my * s) / 2;
+  P = (x, y) => [ox + x * s, oy + y * s];
+  bgLayer = document.createElement('canvas'); bgLayer.width = W; bgLayer.height = H;
+  const b = bgLayer.getContext('2d'); b.fillStyle = 'rgba(150,140,200,0.10)';
+  for (let i = 0; i < B.bg.length; i += 2) { const [x, y] = P(B.bg[i], B.bg[i + 1]); b.fillRect(x, y, 1.6, 1.6); }
+  smooth = new Float32Array(B.n);
+}
+function drawBrain(f) {
+  cx.fillStyle = 'rgba(7,6,11,0.55)'; cx.fillRect(0, 0, W, H);
+  if (!B) return;
+  cx.drawImage(bgLayer, 0, 0);
+  cx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < B.n; i++) {
+    smooth[i] = Math.max(f ? f[i] / 255 : 0, smooth[i] * 0.82);
+    const v = smooth[i]; if (v < 0.04) continue;
+    const [x, y] = P(B.xy[2 * i], B.xy[2 * i + 1]), c = col[B.kind[i]];
+    cx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${Math.min(1, v * 0.9)})`;
+    cx.beginPath(); cx.arc(x, y, 1.2 + v * (B.kind[i] === 2 ? 3 : 5), 0, 6.283); cx.fill();
+  }
+  cx.globalCompositeOperation = 'source-over';
+}
+
+// ---- side panels
+function drawEar(e) {
+  const c = $('ear'), g = c.getContext('2d'), w = c.width / e.length;
+  g.clearRect(0, 0, c.width, c.height);
+  e.forEach((v, i) => { const h = v / 99 * c.height; g.fillStyle = `rgba(62,242,255,${0.25 + v / 140})`; g.fillRect(i * w + 1, c.height - h, w - 2, h); });
+}
+const sightCtx = $('sight').getContext('2d'), sightImg = sightCtx.createImageData(48, 48);
+function drawSight(b64) {
+  const raw = atob(b64);
+  for (let i = 0, j = 0; i < raw.length; i += 3, j += 4) {
+    sightImg.data[j] = raw.charCodeAt(i); sightImg.data[j + 1] = raw.charCodeAt(i + 1); sightImg.data[j + 2] = raw.charCodeAt(i + 2); sightImg.data[j + 3] = 255;
+  }
+  sightCtx.putImageData(sightImg, 0, 0);
+  // the same frame as a compound eye: one dot per facet, two eyes split down the middle
+  const c = $('sightBig'), g = c.getContext('2d'), n = 24, cell = c.width / n;
+  g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const sx = Math.min(47, Math.round((x + (y % 2) * 0.5) * 2)), sy = y * 2, j = (sy * 48 + sx) * 4;
+    const gap = x === n / 2 ? 3 : 0;
+    g.fillStyle = `rgb(${sightImg.data[j]},${sightImg.data[j + 1]},${sightImg.data[j + 2]})`;
+    g.beginPath(); g.arc((x + 0.5 + (y % 2) * 0.5) * cell + (x >= n / 2 ? gap : -gap), (y + 0.5) * cell, cell * 0.46, 0, 6.283); g.fill();
+  }
+}
+function drawLanes() {
+  const c = $('lanes'), g = c.getContext('2d'), n = 28, cw = c.width / n, rows = ['KICK', 'CLAP', 'HAT'];
+  g.clearRect(0, 0, c.width, c.height);
+  const L = lanes.slice(-n);
+  rows.forEach((r, ri) => {
+    const y = 6 + ri * 58;
+    L.forEach((s, i) => {
+      g.fillStyle = `rgba(255,59,107,${0.08 + s.guess[ri] * 0.9})`; g.fillRect(i * cw + 2, y, cw - 4, 48);
+      if (s.truth[ri]) { g.strokeStyle = '#4dff9a'; g.lineWidth = 2; g.lineWidth = 3; g.strokeRect(i * cw + 3, y + 2, cw - 6, 44); }
+    });
+    g.fillStyle = '#f1ecff'; g.font = 'bold 16px ui-monospace'; g.fillText(rows[ri], 8, y + 30);
+  });
+  const s = L[L.length - 1];
+  if (s) {
+    g.font = 'bold 20px ui-monospace'; g.fillStyle = s.bassGuess === s.bassTruth ? '#4dff9a' : '#f1ecff';
+    g.fillText(`BASS  guess ${NOTES[s.bassGuess]} · real ${NOTES[s.bassTruth]}${s.bassGuess === s.bassTruth ? '  ✓' : ''}`, 8, 222);
+  }
+}
+function drawCurve() {
+  const c = $('curve'), g = c.getContext('2d'), w = c.width, h = c.height;
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = '#555'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, h - 0.08 * h); g.lineTo(w, h - 0.08 * h); g.stroke(); g.setLineDash([]);
+  if (curve.length < 2) return;
+  const N = curve[curve.length - 1].total;
+  g.strokeStyle = '#2a2445';
+  songMarks.forEach(m => { const x = m.total / N * w; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); });
+  const line = (fn, color) => { g.strokeStyle = color; g.lineWidth = 2; g.beginPath();
+    curve.forEach((p, i) => { const x = p.total / N * w, y = h - Math.max(0, Math.min(1, fn(p))) * h; i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); };
+  line(p => p.scores.bass, '#4dff9a');
+  line(p => (p.scores.drums[0] + p.scores.drums[1] + p.scores.drums[2]) / 3, '#ff3b6b');
+}
+function renderQueue() {
+  if (!B) return;
+  $('queue').innerHTML = B.songs.map((s, i) => `<div class="${song && i === song.i ? 'now' : finished.has(i) ? 'done' : ''}">${song && i === song.i ? '▶ ' : ''}${s}</div>`).join('');
+}
+
+// ---- stream
+const es = new EventSource('/events');
+es.addEventListener('status', e => { $('status').textContent = JSON.parse(e.data).text; });
+es.addEventListener('brain', e => { B = JSON.parse(e.data); setupBrain(); renderQueue(); $('status').textContent = 'brain loaded, waiting for the first song…'; });
+es.addEventListener('song', e => {
+  if (song) finished.add(song.i);
+  song = JSON.parse(e.data); frames = new Map(); lanes = []; lastK = -1;
+  if (curve.length) songMarks.push(curve[curve.length - 1]);
+  $('song').textContent = `${song.i + 1}/${B ? B.songs.length : '?'} · ${song.name} · ${song.bpm} BPM`;
+  $('status').textContent = '';
+  audio.src = `/audio/${song.i}`;
+  audio.onloadedmetadata = () => { audio.currentTime = Math.max(0, Date.now() / 1000 - song.start); audio.play().catch(() => {}); };
+  renderQueue();
+});
+es.addEventListener('step', e => {
+  const s = JSON.parse(e.data);
+  if (!song || s.song !== song.i) return;
+  const raw = atob(s.f), f = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) f[i] = raw.charCodeAt(i);
+  s.f = f; frames.set(s.k, s);
+});
+es.addEventListener('done', e => {
+  const r = JSON.parse(e.data); if (song) finished.add(song.i); song = null; renderQueue();
+  $('status').textContent = `Done. Full model saved (on held-out parts: bass note ${Math.round(r.bass * 100)}% right, kick ${r.kick.toFixed(2)}, clap ${r.clap.toFixed(2)}, hat ${r.hat.toFixed(2)}). Run "producer.py produce" to make a track.`;
+});
+
+// ---- render loop: music time drives everything
+function tick() {
+  requestAnimationFrame(tick);
+  if (!song) { drawBrain(null); return; }
+  const wall = Date.now() / 1000 - song.start;
+  if (!audio.paused && Math.abs(audio.currentTime - wall) > 0.25 && wall > 0 && wall < song.duration) audio.currentTime = wall;
+  const t = audio.paused ? wall : audio.currentTime;
+  let k = lastK;
+  while (k + 1 < song.steps && song.times[k + 1] <= t) k++;
+  const s = frames.get(k);
+  if (s && k !== lastK) {
+    for (let j = lastK + 1; j <= k; j++) { const q = frames.get(j); if (q) { lanes.push(q); if (q.k % 8 === 0) curve.push(q); } }
+    if (lanes.length > 200) lanes = lanes.slice(-100);
+    for (const key of frames.keys()) if (key < k - 2) frames.delete(key);
+    lastK = k;
+    drawEar(s.ear); drawLanes(); drawCurve(); if (s.sight) drawSight(s.sight);
+    const pct = v => (v * 100).toFixed(0);
+    $('sKick').textContent = pct(Math.max(0, s.scores.drums[0])); $('sClap').textContent = pct(Math.max(0, s.scores.drums[1]));
+    $('sHat').textContent = pct(Math.max(0, s.scores.drums[2])); $('sBass').textContent = pct(s.scores.bass) + '%';
+    $('active').textContent = `${(s.active * 100).toFixed(1)}% of neurons firing`;
+    $('prog').style.width = (100 * k / song.steps) + '%';
+  }
+  drawBrain(s ? s.f : null);
+  const sec = Math.max(0, Math.floor(t)); $('clock').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+tick();
+</script>
+</body>
+</html>
