@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import struct
+import threading
 import time
 import uuid
 
@@ -26,6 +27,7 @@ class Presence:
     def __init__(self):
         self.sock = None
         self.last = 0.0
+        self.lock = threading.Lock()  # the brain and the API both update it
         self.connect()
 
     def connect(self):
@@ -67,6 +69,10 @@ class Presence:
         return buf
 
     def _activity(self, activity):
+        with self.lock:
+            self._set(activity)
+
+    def _set(self, activity):
         if self.sock is None:
             return
         try:
@@ -78,21 +84,25 @@ class Presence:
         except OSError:
             self.sock = None
 
-    def listening(self, song, start, duration, state, force=True):
-        """Discord allows ~5 updates per 20 s, so non-forced updates are throttled."""
+    def listening(self, player, state, force=True):
+        """What the fly is listening to, from the shared Player (title, artist, album, clock).
+        Discord allows ~5 updates per 20 s, so non-forced updates are throttled."""
         if not force and time.time() - self.last < 15:
             return
         self.last = time.time()
-        title = os.path.splitext(song)[0]
-        artist, _, track = title.partition(" - ")
-        self._activity({
+        song, clock = player.song(), player.clock()
+        activity = {
             "type": LISTENING,
             "status_display_type": 2,  # "Listening to <track>" in the member list
-            "details": (track or title)[:128],
-            "state": state[:128],
-            "timestamps": {"start": int(start * 1000), "end": int((start + duration) * 1000)},
-            "assets": {"large_image": "logo", "large_text": (f"by {artist}" if track else "Fly Producer")[:128]},
-        })
+            "details": (song["title"] or "Unknown track")[:128],
+            "state": (f"by {song['artist']} · " if song["artist"] else "")[:60] + state,
+            "assets": {"large_image": "logo", "large_text": (song["album"] or "Fly Producer")[:128]},
+        }
+        if not clock["paused"]:
+            activity["timestamps"] = {"start": int(clock["start"] * 1000),
+                                      "end": int((clock["start"] + player.duration) * 1000)}
+        activity["state"] = activity["state"][:128]
+        self._activity(activity)
 
     def idle(self, text):
         self._activity({"type": LISTENING, "details": "Fly Producer", "state": text[:128],

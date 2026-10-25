@@ -19,6 +19,11 @@ track while listening to itself play.
 - **Produce**: the fly makes a hard-dance track (default 200 BPM), exported as
   `.wav` + `.mp3`, plus an HTML page that replays its brain activity in time
   with the track.
+- **Song API**: the same local API as
+  [Amethyst Music Desktop](https://github.com/qcom-toolbox/Amethyst-Music-desktop)
+  and Pear Music Desktop, so apps like
+  [Lyrics-Player-GUI](https://github.com/qcom-toolbox/Lyrics-Player-GUI) can
+  show what the fly is listening to and control it.
 - **Discord Rich Presence**: while it listens, your Discord profile shows
   *Listening to \<song\>* with a progress bar and how many bass notes the fly
   is getting right.
@@ -58,6 +63,7 @@ the playlist ends, it saves what it learned to `brain/model.npz`.
 |---|---|
 | `--port 8770` | port for the page |
 | `--no-discord` | don't show it on your Discord profile |
+| `--api-port 26538` | port for the song API (`0` turns it off) |
 | `[paths…]` | songs or folders to use instead of `songs/` |
 
 ### Listen without the page
@@ -136,8 +142,34 @@ fly/studio.py      drum machine, bass and supersaw synth
 fly/live.py        live mode server + online learner
 fly/live.html      live visualiser page
 fly/visual.html    replay page for produced tracks
+fly/api.py         Amethyst/Pear-compatible song API + shared player clock
 fly/discord.py     Discord Rich Presence (no extra packages)
 get_data.sh        downloads the connectome into data/
+```
+
+## Song API
+
+While `live` runs, Fly Producer serves the same song-info and control API as
+Amethyst Music Desktop, which uses Pear Music Desktop's routes. It runs on
+`127.0.0.1:26538`, only on your computer, with no login. Anything already
+built for Amethyst or Pear works with the fly without changes. For
+Lyrics-Player-GUI, set **API Host** to `127.0.0.1` and **API Port** to `26538`.
+
+| Route | |
+|---|---|
+| `GET /api/v1/song` | `title`, `artist`, `album`, `imageSrc` (cover art), `elapsedSeconds`, `isPaused`, `songDuration` |
+| `POST /api/v1/play` · `pause` · `toggle-play` | pause or resume the fly. Its brain really stops |
+| `POST /api/v1/next` · `previous` | skip ahead, or restart / go back |
+| `POST /api/v1/seek-to` | body `{"seconds": 42}`. The fly picks up from there |
+
+Title, artist, album and cover come from your files' tags. The live page's
+own ⏮ ⏸ ⏭ buttons and seek bar use this same API, so every app stays in
+sync. If Amethyst or Pear is already using port 26538, the fly skips the API
+and tells you. Pick another port with `--api-port`.
+
+```bash
+curl http://127.0.0.1:26538/api/v1/song
+curl -X POST http://127.0.0.1:26538/api/v1/toggle-play
 ```
 
 ## Discord

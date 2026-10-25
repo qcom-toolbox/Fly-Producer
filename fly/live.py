@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
-from . import brain, connectome, ear, eyes
+from . import api, brain, connectome, ear, eyes
 from .view import pick_view
 
 HERE = os.path.dirname(__file__)
@@ -84,6 +84,8 @@ class Hub:
         self.history = []  # replayed to anyone who connects late
         self.lock = threading.Lock()
         self.started = threading.Event()
+        self.covers = {}
+        self.base = ""
 
     def send(self, kind, data, keep=False):
         msg = f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode()
@@ -103,7 +105,7 @@ class Hub:
         return q
 
 
-def brain_thread(songs, hub, fit, rpc):
+def brain_thread(songs, hub, fit, rpc, player):
     hub.send("status", {"text": "waking the fly up (loading 138,639 neurons)..."}, keep=True)
     conn = connectome.Connectome(eyes=True)
     readout = brain.pick_readout(conn)
@@ -116,29 +118,49 @@ def brain_thread(songs, hub, fit, rpc):
 
     learner = OnlineLearner(len(readout), ear.N_TARGET)
     roll = Rolling()
-    heard, total = [], 0
-    for i, path in enumerate(songs):
+    heard, total, i = [], 0, 0
+    while i < len(songs):
+        path = songs[i]
         name = os.path.basename(path)
         hub.send("status", {"text": f"analysing {name}..."})
         bpm, hearing, music, beat, times = ear.listen(path)
         h01 = zscore(hearing, hearing.mean(0), hearing.std(0) + 1e-6)
         duration = len(ear.load(path)) / ear.SR
+        info = api.read_tags(path)
+        hub.covers[i] = info["cover"]
         t0 = time.time() + 1.0
         # the song event is kept, so a reloaded page jumps back into the current song
         with hub.lock:
             hub.history = hub.history[:2]
-        hub.send("song", {"i": i, "name": name, "bpm": round(bpm, 1), "steps": len(music),
-                          "times": np.round(times, 4).tolist(), "start": t0, "duration": duration}, keep=True)
-        if rpc:
-            rpc.listening(name, t0, duration, f"🪰 fruit-fly brain · {bpm:.0f} BPM · song {i + 1}/{len(songs)}")
-        states, prev_x, prev_guess = [], None, None
-        for k in range(len(music)):
-            wait = t0 + times[k] - LOOKAHEAD - time.time()
-            if wait > 0:
-                time.sleep(wait)
+        hub.send("song", {"i": i, "name": name, "title": info["title"], "artist": info["artist"],
+                          "bpm": round(bpm, 1), "steps": len(music), "times": np.round(times, 4).tolist(),
+                          "start": t0, "duration": duration, "paused": False}, keep=True)
+        player.bpm = bpm
+        player.load(i, info, duration, t0, f"{hub.base}/cover/{i}" if info["cover"] else None)
+
+        heard_k, states, prev_x, prev_guess = [], [], None, None
+        next_i, k = i + 1, 0
+        while True:
+            j = player.take_jump()
+            if j == "next":
+                break
+            if j == "previous":
+                next_i = i - 1
+                break
+            if j is not None:  # seek: the fly picks up from there
+                k, prev_x = int(np.searchsorted(times, j)), None
+            if k >= len(music):
+                if player.position() >= duration:
+                    break
+                time.sleep(0.05)
+                continue
+            if player.paused or times[k] - LOOKAHEAD > player.position():
+                time.sleep(0.01)
+                continue
             sight = eyes.render(h01[k], beat[k], k)
             x = fly.step(h01[k], beat[k], music[k, -1], sight).astype(np.float64)
             states.append(x.astype(np.float16))
+            heard_k.append(k)
             if prev_x is not None:  # the note it guessed last time just happened: learn from it
                 roll.add(prev_guess, music[k])
                 learner.learn(prev_x, music[k])
@@ -146,6 +168,7 @@ def brain_thread(songs, hub, fit, rpc):
             prev_x, prev_guess = x, guess
             total += 1
             sc = roll.scores()
+            player.bass = sc["bass"]
             nxt = music[min(k + 1, len(music) - 1)]
             hub.send("step", {
                 "song": i, "k": k, "t": float(times[k]),
@@ -158,21 +181,22 @@ def brain_thread(songs, hub, fit, rpc):
                 "scores": sc, "total": total,
                 "active": round(float((fly.r > 0.05).mean()), 3),
             })
-            if rpc and k > 64:
-                rpc.listening(name, t0, duration, f"🪰 fly brain · guessing {sc['bass']:.0%} of bass notes", force=False)
-        heard.append((name, bpm, np.stack(states), music, h01))
-        wait = t0 + duration - time.time()
-        if wait > 0:
-            time.sleep(wait)
+            if rpc and len(states) > 64:
+                rpc.listening(player, f"🪰 fly brain · guessing {sc['bass']:.0%} of bass notes", force=False)
+            k += 1
+        if len(states) > 16:
+            heard.append((name, bpm, np.stack(states), music[heard_k], h01))
+        i = next_i
 
+    player.finish()
     hub.send("status", {"text": "done listening, fitting the full model..."}, keep=True)
     scores = fit(heard)
     hub.send("done", scores, keep=True)
     if rpc:
-        rpc.idle(f"🪰 learned {len(songs)} songs · bass {scores['bass']:.0%} right")
+        rpc.idle(f"🪰 learned {len(heard)} songs · bass {scores['bass']:.0%} right")
 
 
-def make_handler(songs, hub):
+def make_handler(songs, hub, player):
     page = open(os.path.join(HERE, "live.html"), "rb").read()
 
     class Handler(BaseHTTPRequestHandler):
@@ -198,10 +222,25 @@ def make_handler(songs, hub):
                 except (BrokenPipeError, ConnectionResetError):
                     with hub.lock:
                         hub.clients.remove(q)
+            elif self.path.startswith("/cover/"):
+                img = hub.covers.get(int(self.path.split("/")[2]))
+                if img:
+                    self._send(200, "image/png" if img[:4] == b"\x89PNG" else "image/jpeg", img)
+                else:
+                    self._send(404, "text/plain", b"no cover")
+            elif api.handle(self, player):
+                pass
             elif self.path.startswith("/audio/"):
                 self._audio(int(self.path.split("/")[2]))
             else:
                 self._send(404, "text/plain", b"not found")
+
+        def do_POST(self):
+            if not api.handle(self, player):
+                self._send(404, "text/plain", b"not found")
+
+        def do_OPTIONS(self):
+            api.handle(self, player)
 
         def _audio(self, i):
             path = songs[i]
@@ -238,17 +277,29 @@ def make_handler(songs, hub):
     return Handler
 
 
-def run(songs, port, fit, discord=True):
+def run(songs, port, fit, discord=True, api_port=api.DEFAULT_PORT):
     from .discord import Presence
     rpc = Presence() if discord else None
     rpc = rpc if rpc and rpc.sock else None
     hub = Hub()
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(songs, hub))
+    hub.base = f"http://127.0.0.1:{port}"
+
+    def on_change(p, seek):  # pause / play / seek / new song: tell the page and Discord
+        hub.send("clock", dict(p.clock(), seek=seek, song=p.i))
+        if rpc:
+            rpc.listening(p, "⏸ paused" if p.paused else f"🪰 fruit-fly brain · {p.bpm:.0f} BPM")
+
+    player = api.Player(on_change)
+    player.bpm, player.bass = 0.0, 0.0
+    api_server = api.serve(player, api_port) if api_port else None
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(songs, hub, player))
     server.daemon_threads = True
-    threading.Thread(target=brain_thread, args=(songs, hub, fit, rpc), daemon=True).start()
+    threading.Thread(target=brain_thread, args=(songs, hub, fit, rpc, player), daemon=True).start()
     print(f"Fly is ready: open http://localhost:{port}  (Ctrl+C to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         if rpc:
             rpc.clear()
+        if api_server:
+            api_server.shutdown()

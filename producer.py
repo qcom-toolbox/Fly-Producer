@@ -249,6 +249,7 @@ if __name__ == "__main__":
     v = sub.add_parser("live"); v.add_argument("paths", nargs="*", default=[os.path.join(HERE, "songs")])
     v.add_argument("--port", type=int, default=8770)
     v.add_argument("--no-discord", action="store_true", help="don't show it on your Discord profile")
+    v.add_argument("--api-port", type=int, default=26538, help="Amethyst/Pear-compatible song API port (0 = off)")
     p = sub.add_parser("produce")
     p.add_argument("--bpm", type=float, default=200)
     p.add_argument("--bars", type=int, default=96)
@@ -262,7 +263,7 @@ if __name__ == "__main__":
         songs = find_songs(a.paths)
         if not songs:
             sys.exit("no audio files found (drop some in songs/)")
-        live.run(songs, a.port, fit, discord=not a.no_discord)
+        live.run(songs, a.port, fit, discord=not a.no_discord, api_port=a.api_port)
     else:
         seed = a.seed if a.seed is not None else int(time.time()) % 100000
         produce(a.bpm, a.bars, seed, a.name or f"fly_track_{seed}")

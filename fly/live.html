@@ -22,7 +22,10 @@
   canvas { display: block; width: 100%; height: auto; }
   .hud { position: absolute; left: 14px; top: 10px; right: 14px; display: flex; justify-content: space-between; pointer-events: none; color: var(--dim); }
   .side { display: flex; flex-direction: column; gap: 14px; }
-  .bar { height: 4px; background: #221c3a; border-radius: 2px; margin-top: 10px; overflow: hidden; }
+  .bar { height: 8px; background: #221c3a; border-radius: 4px; margin-top: 10px; overflow: hidden; cursor: pointer; }
+  .transport { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .transport button { background: #221c3a; color: var(--fg); border: 0; border-radius: 999px; width: 44px; height: 44px; font-size: 18px; cursor: pointer; }
+  .transport button:hover { background: #2f2752; }
   .bar i { display: block; height: 100%; width: 0; background: var(--hit); }
   .big { font-size: 28px; font-weight: 700; }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
@@ -51,7 +54,11 @@
         <canvas id="brain" width="1200" height="640"></canvas>
         <div class="hud"><div id="active"></div><div id="clock"></div></div>
       </div>
-      <div class="bar"><i id="prog"></i></div>
+      <div class="bar" id="seekbar" title="click to seek"><i id="prog"></i></div>
+      <div class="transport">
+        <button id="prev" title="previous">⏮</button><button id="playpause" title="play / pause">⏸</button><button id="next" title="next">⏭</button>
+        <span class="sub" id="songtime"></span>
+      </div>
       <div class="legend">
         <span><i style="background:var(--ear)"></i>ears (Johnston's organ)</span>
         <span><i style="background:var(--mid)"></i>central brain</span>
@@ -184,6 +191,15 @@ function renderQueue() {
   $('queue').innerHTML = B.songs.map((s, i) => `<div class="${song && i === song.i ? 'now' : finished.has(i) ? 'done' : ''}">${song && i === song.i ? '▶ ' : ''}${s}</div>`).join('');
 }
 
+// ---- transport: the same API Lyrics-Player-GUI and Amethyst remotes use
+const post = (route, body) => fetch(`/api/v1/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+$('prev').onclick = () => post('previous');
+$('next').onclick = () => post('next');
+$('playpause').onclick = () => post('toggle-play');
+$('seekbar').onclick = e => { if (!song) return; const r = e.currentTarget.getBoundingClientRect(); post('seek-to', { seconds: (e.clientX - r.left) / r.width * song.duration }); };
+const songTime = () => !song ? 0 : song.paused ? song.pausedPos : Date.now() / 1000 - song.start;
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
 // ---- stream
 const es = new EventSource('/events');
 es.addEventListener('status', e => { $('status').textContent = JSON.parse(e.data).text; });
@@ -192,11 +208,19 @@ es.addEventListener('song', e => {
   if (song) finished.add(song.i);
   song = JSON.parse(e.data); frames = new Map(); lanes = []; lastK = -1;
   if (curve.length) songMarks.push(curve[curve.length - 1]);
-  $('song').textContent = `${song.i + 1}/${B ? B.songs.length : '?'} · ${song.name} · ${song.bpm} BPM`;
+  song.pausedPos = 0;
+  $('song').textContent = `${song.i + 1}/${B ? B.songs.length : '?'} · ${song.artist ? song.artist + ' – ' : ''}${song.title || song.name} · ${song.bpm} BPM`;
   $('status').textContent = '';
   audio.src = `/audio/${song.i}`;
-  audio.onloadedmetadata = () => { audio.currentTime = Math.max(0, Date.now() / 1000 - song.start); audio.play().catch(() => {}); };
+  audio.onloadedmetadata = () => { audio.currentTime = Math.max(0, songTime()); if (!song.paused) audio.play().catch(() => {}); };
   renderQueue();
+});
+es.addEventListener('clock', e => {
+  const c = JSON.parse(e.data);
+  if (!song || c.song !== song.i) return;
+  song.start = c.start; song.paused = c.paused; song.pausedPos = c.pos;
+  if (c.seek) { frames = new Map(); lastK = -1; lanes = []; audio.currentTime = Math.max(0, c.pos); }
+  if (c.paused) audio.pause(); else audio.play().catch(() => {});
 });
 es.addEventListener('step', e => {
   const s = JSON.parse(e.data);
@@ -214,9 +238,12 @@ es.addEventListener('done', e => {
 function tick() {
   requestAnimationFrame(tick);
   if (!song) { drawBrain(null); return; }
-  const wall = Date.now() / 1000 - song.start;
+  const wall = songTime();
   if (!audio.paused && Math.abs(audio.currentTime - wall) > 0.25 && wall > 0 && wall < song.duration) audio.currentTime = wall;
   const t = audio.paused ? wall : audio.currentTime;
+  $('playpause').textContent = song.paused ? '▶' : '⏸';
+  $('songtime').textContent = `${fmt(Math.max(0, t))} / ${fmt(song.duration)}`;
+  if (lastK >= 0 && song.times[lastK] > t + 0.3) lastK = -1;  // jumped back
   let k = lastK;
   while (k + 1 < song.steps && song.times[k + 1] <= t) k++;
   const s = frames.get(k);
